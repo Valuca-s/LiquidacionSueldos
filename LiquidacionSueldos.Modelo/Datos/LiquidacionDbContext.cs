@@ -96,7 +96,7 @@ namespace LiquidacionSueldos.Modelo.Datos
             {
                 e.HasKey(d => d.DetalleLiquidacionId);
                 e.Property(d => d.Concepto).HasMaxLength(150);
-                e.Property(d => d.Tipo).HasMaxLength(30);
+                e.Property(d => d.Tipo).HasConversion<string>().HasMaxLength(30);
             });
 
             // Ninguna relación borra en cascada (usamos baja lógica).

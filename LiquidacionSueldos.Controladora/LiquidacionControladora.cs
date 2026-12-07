@@ -1,18 +1,17 @@
-﻿using LiquidacionSueldos.Modelo.Datos;
-using LiquidacionSueldos.Modelo.Entidades;
-using LiquidacionSueldos.Modelo.Enums;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using LiquidacionSueldos.Modelo.Datos;
+using LiquidacionSueldos.Modelo.Entidades;
+using LiquidacionSueldos.Modelo.Enums;
 
 namespace LiquidacionSueldos.Controladora
 {
     public class LiquidacionControladora
     {
         private readonly LiquidacionDatos _liquidacionDatos;
-        private readonly EmpleadoDatos _empleadoDatos;
         private readonly AsistenciaDatos _asistenciaDatos;
         private readonly FeriadoDatos _feriadoDatos;
         private readonly CalculadoraSueldo _calculadora;
@@ -20,34 +19,28 @@ namespace LiquidacionSueldos.Controladora
         public LiquidacionControladora()
         {
             _liquidacionDatos = new LiquidacionDatos();
-            _empleadoDatos = new EmpleadoDatos();
             _asistenciaDatos = new AsistenciaDatos();
             _feriadoDatos = new FeriadoDatos();
             _calculadora = new CalculadoraSueldo();
         }
 
-        public List<Liquidacion> ListarTodas()
-        {
-            return _liquidacionDatos.ObtenerTodas();
-        }
-
+       
         public List<Liquidacion> ListarPorPeriodo(int mes, int anio)
         {
             ValidarPeriodo(mes, anio);
-            return _liquidacionDatos.ObtenerPorPeriodo(mes, anio);
+            return _liquidacionDatos.ListarPorPeriodo(anio, mes);
         }
 
+        // Una liquidacin con todos sus renglones.
         public Liquidacion? ObtenerDetalleLiquidacion(int liquidacionId)
         {
             if (liquidacionId <= 0)
                 throw new ArgumentException("Identificador de liquidación inválido.");
 
-            return _liquidacionDatos.ObtenerConDetalles(liquidacionId);
+            return _liquidacionDatos.ObtenerConDetalle(liquidacionId);
         }
 
-        /// <summary>
-        /// Liquida el sueldo de un empleado específico para un mes y año dados.
-        /// </summary>
+        // Liquida a UN empleado en el período.
         public Liquidacion LiquidarEmpleado(int empleadoId, int mes, int anio)
         {
             ValidarPeriodo(mes, anio);
@@ -55,197 +48,129 @@ namespace LiquidacionSueldos.Controladora
             if (empleadoId <= 0)
                 throw new ArgumentException("Debe seleccionar un empleado válido.");
 
-            // Regla: Evitar duplicaciones de liquidaciones para un mismo empleado y período
-            if (_liquidacionDatos.ExisteLiquidacion(empleadoId, mes, anio))
-                throw new InvalidOperationException($"El empleado ya posee una liquidación registrada para el período {mes:D2}/{anio}.");
+            if (_liquidacionDatos.Existe(empleadoId, anio, mes))
+                throw new InvalidOperationException($"El empleado ya tiene liquidación del período {mes:D2}/{anio}.");
 
-            // Trae Empleado incluyendo Rol, Area y EmpleadosConceptos -> Concepto
-            var empleado = _empleadoDatos.ObtenerCompletoPorId(empleadoId);
-            if (empleado == null)
-                throw new InvalidOperationException("El empleado no existe.");
+            var empleado = _liquidacionDatos.ListarEmpleadosSinLiquidar(anio, mes)
+                                            .FirstOrDefault(e => e.EmpleadoId == empleadoId)
+                ?? throw new InvalidOperationException("El empleado no existe o está dado de baja.");
 
-            if (empleado.Rol == null)
-                throw new InvalidOperationException("El empleado no tiene un rol asignado.");
+            var feriados = new HashSet<DateTime>(_feriadoDatos.ListarFechas(anio, mes));
+            var liquidacion = Construir(empleado, mes, anio, feriados);
 
-            // Regla: Garantizar que el rol pertenezca al área del empleado
-            if (empleado.Rol.AreaId != empleado.AreaId)
-                throw new InvalidOperationException("Inconsistencia de datos: el rol asignado no pertenece al área del empleado.");
-
-            var asistenciasMes = _asistenciaDatos.ObtenerPorEmpleadoYPeriodo(empleadoId, mes, anio);
-            var feriadosMes = _feriadoDatos.ObtenerFechasPorPeriodo(mes, anio);
-
-            var liquidacion = ConstruirLiquidacion(empleado, mes, anio, asistenciasMes, feriadosMes);
-
-            // Persiste cabecera y detalles dentro de una transacción en la capa de Datos
-            _liquidacionDatos.GuardarConTransaccion(liquidacion);
-
+            _liquidacionDatos.RegistrarVarias(new List<Liquidacion> { liquidacion });
             return liquidacion;
         }
 
-        /// <summary>
-        /// Procesa la liquidación mensual masiva de todos los empleados activos pendientes en el período.
-        /// </summary>
+        // Liquida a TODOS los empleados activos que falten en el período (una sola transacción).
         public List<Liquidacion> LiquidarMesCompleto(int mes, int anio)
         {
             ValidarPeriodo(mes, anio);
 
-            var empleados = _empleadoDatos.ObtenerTodosCompletos();
+            var empleados = _liquidacionDatos.ListarEmpleadosSinLiquidar(anio, mes);
             if (empleados.Count == 0)
-                throw new InvalidOperationException("No hay empleados registrados para liquidar.");
+                throw new InvalidOperationException($"No hay empleados pendientes de liquidar en {mes:D2}/{anio}.");
 
-            var feriadosMes = _feriadoDatos.ObtenerFechasPorPeriodo(mes, anio);
-            var nuevasLiquidaciones = new List<Liquidacion>();
+            var feriados = new HashSet<DateTime>(_feriadoDatos.ListarFechas(anio, mes));
+            var nuevas = empleados.Select(e => Construir(e, mes, anio, feriados)).ToList();
 
-            foreach (var empleado in empleados)
-            {
-                if (_liquidacionDatos.ExisteLiquidacion(empleado.Id, mes, anio))
-                    continue;
-
-                if (empleado.Rol == null || empleado.Rol.AreaId != empleado.AreaId)
-                    throw new InvalidOperationException($"El empleado {empleado.Nombre} {empleado.Apellido} (Legajo {empleado.Legajo}) tiene una asignación de área/rol inválida.");
-
-                var asistenciasMes = _asistenciaDatos.ObtenerPorEmpleadoYPeriodo(empleado.Id, mes, anio);
-                var liquidacion = ConstruirLiquidacion(empleado, mes, anio, asistenciasMes, feriadosMes);
-                nuevasLiquidaciones.Add(liquidacion);
-            }
-
-            if (nuevasLiquidaciones.Count == 0)
-                throw new InvalidOperationException($"Todos los empleados ya fueron liquidados para el período {mes:D2}/{anio}.");
-
-            // Guarda todas las liquidaciones del lote en una única transacción
-            _liquidacionDatos.GuardarLoteConTransaccion(nuevasLiquidaciones);
-
-            return nuevasLiquidaciones;
+            _liquidacionDatos.RegistrarVarias(nuevas);
+            return nuevas;
         }
 
-        private Liquidacion ConstruirLiquidacion(
-            Empleado empleado,
-            int mes,
-            int anio,
-            List<Asistencia> asistencias,
-            HashSet<DateTime> feriados)
+        // Arma la liquidacion de un empleado: base + conceptos + horas extras − demoras.
+        private Liquidacion Construir(Empleado empleado, int mes, int anio, HashSet<DateTime> feriados)
         {
-            decimal sueldoBase = empleado.Rol.SueldoBase;
+            var rol = empleado.Rol
+                ?? throw new InvalidOperationException($"El legajo {empleado.Legajo} no tiene rol asignado.");
 
-            var liquidacion = new Liquidacion
+            if (rol.AreaId != empleado.AreaId)
+                throw new InvalidOperationException($"El legajo {empleado.Legajo} tiene un rol que no pertenece a su área.");
+
+            decimal sueldoBase = rol.SueldoBase;
+            var liq = new Liquidacion
             {
-                EmpleadoId = empleado.Id,
+                EmpleadoId = empleado.EmpleadoId,     
                 Mes = mes,
                 Anio = anio,
-                FechaLiquidacion = DateTime.Now,
+                FechaGeneracion = DateTime.Now,
                 SueldoBase = sueldoBase
             };
 
-            // 1. Detalle del Sueldo Base
-            liquidacion.Detalles.Add(new LiquidacionDetalle
+            // 1. Sueldo base
+            AgregarDetalle(liq, $"Sueldo básico - {rol.Nombre}", TipoDetalle.SueldoBase, 1, sueldoBase);
+
+            // 2. Adicionales y deducciones asignados (solo los activos)
+            decimal adicionales = 0m, deducciones = 0m;
+            var conceptos = empleado.EmpleadoConceptos
+                                    .Where(ec => ec.Activo && ec.Concepto != null && ec.Concepto.Activo)
+                                    .Select(ec => ec.Concepto);
+
+            foreach (var c in conceptos)
             {
-                Descripcion = $"Sueldo Base - {empleado.Rol.Nombre}",
-                TipoDetalle = TipoDetalle.SueldoBase,
-                Cantidad = 1,
-                Monto = sueldoBase
-            });
+                decimal monto = _calculadora.CalcularMontoConcepto(c, sueldoBase);
 
-            // 2. Conceptos salariales activos asignados al empleado (Adicionales y Deducciones)
-            decimal totalAdicionales = 0m;
-            decimal totalDeducciones = 0m;
-
-            var conceptosActivos = empleado.EmpleadosConceptos
-                .Where(ec => ec.Activo && ec.Concepto != null && ec.Concepto.Activo)
-                .Select(ec => ec.Concepto);
-
-            foreach (var concepto in conceptosActivos)
-            {
-                decimal montoConcepto = _calculadora.CalcularMontoConcepto(concepto, sueldoBase);
-
-                if (concepto.Tipo == TipoConcepto.Adicional)
+                if (c.Tipo == TipoConcepto.Adicional)
                 {
-                    totalAdicionales += montoConcepto;
-                    liquidacion.Detalles.Add(new LiquidacionDetalle
-                    {
-                        ConceptoId = concepto.Id,
-                        Descripcion = concepto.Nombre,
-                        TipoDetalle = TipoDetalle.Adicional,
-                        Cantidad = 1,
-                        Monto = montoConcepto
-                    });
+                    adicionales += monto;
+                    AgregarDetalle(liq, c.Nombre, TipoDetalle.Adicional, 1, monto);
                 }
                 else
                 {
-                    totalDeducciones += montoConcepto;
-                    liquidacion.Detalles.Add(new LiquidacionDetalle
-                    {
-                        ConceptoId = concepto.Id,
-                        Descripcion = concepto.Nombre,
-                        TipoDetalle = TipoDetalle.Deduccion,
-                        Cantidad = 1,
-                        Monto = montoConcepto
-                    });
+                    deducciones += monto;
+                    AgregarDetalle(liq, c.Nombre, TipoDetalle.Deduccion, 1, monto);
                 }
             }
 
-            // 3. Horas extras (50% hábiles, 100% fines de semana y feriados)
-            var resultadoHorasExtras = _calculadora.CalcularHorasExtras(asistencias, feriados, sueldoBase);
+            // 3. Horas extras y 4. demoras, a partir de la asistencia del mes
+            var asistencias = _asistenciaDatos.ListarPorEmpleadoYPeriodo(empleado.EmpleadoId, anio, mes);
+            var extras = _calculadora.CalcularHorasExtras(asistencias, feriados, sueldoBase);
+            var demoras = _calculadora.CalcularDemoras(asistencias, sueldoBase);
 
-            if (resultadoHorasExtras.Horas50 > 0)
-            {
-                liquidacion.Detalles.Add(new LiquidacionDetalle
-                {
-                    Descripcion = "Horas Extras al 50% (Lunes a Viernes)",
-                    TipoDetalle = TipoDetalle.HoraExtra50,
-                    Cantidad = resultadoHorasExtras.Horas50,
-                    Monto = resultadoHorasExtras.Monto50
-                });
-            }
+            if (extras.Horas50 > 0)
+                AgregarDetalle(liq, "Horas extras 50% (lunes a viernes)", TipoDetalle.HoraExtra50, extras.Horas50, extras.Monto50);
 
-            if (resultadoHorasExtras.Horas100 > 0)
-            {
-                liquidacion.Detalles.Add(new LiquidacionDetalle
-                {
-                    Descripcion = "Horas Extras al 100% (Sábados, Domingos y Feriados)",
-                    TipoDetalle = TipoDetalle.HoraExtra100,
-                    Cantidad = resultadoHorasExtras.Horas100,
-                    Monto = resultadoHorasExtras.Monto100
-                });
-            }
+            if (extras.Horas100 > 0)
+                AgregarDetalle(liq, "Horas extras 100% (sáb., dom. y feriados)", TipoDetalle.HoraExtra100, extras.Horas100, extras.Monto100);
 
-            decimal totalHorasExtras = resultadoHorasExtras.Monto50 + resultadoHorasExtras.Monto100;
+            if (demoras.DiasConDemora > 0)
+                AgregarDetalle(liq, $"Descuento por demoras ({demoras.DiasConDemora} día/s)", TipoDetalle.DescuentoDemora, demoras.DiasConDemora, demoras.MontoDescuento);
 
-            // 4. Descuentos por demoras (>= 15 min después de las 08:00 hs -> 10% sueldo diario por día)
-            var resultadoDemoras = _calculadora.CalcularDemoras(asistencias, sueldoBase);
+            // 5. Totales y neto (punto 6 del enunciado)
+            liq.TotalAdicionales = adicionales;
+            liq.TotalHorasExtras = extras.Monto50 + extras.Monto100;
+            liq.TotalDeducciones = deducciones;
+            liq.TotalDescuentosDemora = demoras.MontoDescuento;
+            liq.SueldoNeto = sueldoBase + liq.TotalAdicionales + liq.TotalHorasExtras
+                           - liq.TotalDeducciones - liq.TotalDescuentosDemora;
 
-            if (resultadoDemoras.DiasConDemora > 0)
-            {
-                liquidacion.Detalles.Add(new LiquidacionDetalle
-                {
-                    Descripcion = $"Descuento por demoras en el ingreso ({resultadoDemoras.DiasConDemora} día/s)",
-                    TipoDetalle = TipoDetalle.DescuentoDemora,
-                    Cantidad = resultadoDemoras.DiasConDemora,
-                    Monto = resultadoDemoras.MontoDescuento
-                });
-            }
-
-            // 5. Totales y Sueldo Neto
-            liquidacion.TotalAdicionales = totalAdicionales;
-            liquidacion.TotalHorasExtras = totalHorasExtras;
-            liquidacion.TotalDeducciones = totalDeducciones;
-            liquidacion.TotalDescuentoDemoras = resultadoDemoras.MontoDescuento;
-
-            liquidacion.SueldoNeto = sueldoBase
-                                   + totalAdicionales
-                                   + totalHorasExtras
-                                   - totalDeducciones
-                                   - resultadoDemoras.MontoDescuento;
-
-            return liquidacion;
+            return liq;
         }
 
-        private void ValidarPeriodo(int mes, int anio)
+        // Agrega un renglón al recibo.
+        private static void AgregarDetalle(Liquidacion liq, string concepto, TipoDetalle tipo,
+                                           decimal cantidad, decimal monto)
+        {
+            liq.Detalles.Add(new LiquidacionDetalle
+            {
+                Concepto = concepto,
+                Tipo = tipo,
+                Cantidad = cantidad,
+                Monto = monto
+            });
+        }
+
+        // Mes entre 1 y 12, año razonable y período no futuro.
+        private static void ValidarPeriodo(int mes, int anio)
         {
             if (mes < 1 || mes > 12)
-                throw new ArgumentException("El mes debe estar comprendido entre 1 y 12.");
+                throw new ArgumentException("El mes debe estar entre 1 y 12.");
 
             if (anio < 2000 || anio > 2100)
-                throw new ArgumentException("El año ingresado no es válido.");
+                throw new ArgumentException("El año no es válido.");
+
+            if (new DateTime(anio, mes, 1) > DateTime.Today)
+                throw new InvalidOperationException("No se puede liquidar un período futuro.");
         }
     }
 }
