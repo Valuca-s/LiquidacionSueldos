@@ -17,16 +17,19 @@ namespace LiquidacionSueldos.Controladora
             _areaDatos = new AreaDatos();
         }
 
+        // Devuelve las áreas activas.
         public List<Area> Listar()
         {
             return _areaDatos.Listar();
         }
 
+        // Busca un área por Id.
         public Area? ObtenerPorId(int id)
         {
             return _areaDatos.ObtenerPorId(id);
         }
 
+        // Valida y da de alta un área nueva.
         public void Agregar(string nombre)
         {
             string nombreLimpio = ValidarNombre(nombre);
@@ -43,10 +46,10 @@ namespace LiquidacionSueldos.Controladora
             _areaDatos.Agregar(area);
         }
 
+        // Valida y modifica el nombre de un área activa.
         public void Modificar(int id, string nombre)
         {
-            if (id <= 0)
-                throw new ArgumentException("El identificador del área no es válido.");
+            ValidarAreaActiva(id);
 
             string nombreLimpio = ValidarNombre(nombre);
 
@@ -62,10 +65,10 @@ namespace LiquidacionSueldos.Controladora
             _areaDatos.Modificar(area);
         }
 
+        // Da de baja un área, siempre que no tenga roles activos.
         public void DarDeBaja(int id)
         {
-            if (id <= 0)
-                throw new ArgumentException("El identificador del área no es válido.");
+            ValidarAreaActiva(id);
 
             if (_areaDatos.TieneRolesActivos(id))
                 throw new InvalidOperationException("No se puede dar de baja un área que tiene roles activos.");
@@ -73,12 +76,29 @@ namespace LiquidacionSueldos.Controladora
             _areaDatos.DarDeBaja(id);
         }
 
+        // Verifica que el Id sea válido y que el área exista y esté activa.
+        private void ValidarAreaActiva(int id)
+        {
+            if (id <= 0)
+                throw new ArgumentException("El identificador del área no es válido.");
+
+            var existente = _areaDatos.ObtenerPorId(id);
+            if (existente == null || !existente.Activa)
+                throw new InvalidOperationException("El área no existe o está dada de baja.");
+        }
+
+        // Valida que el nombre no esté vacío ni supere 100 caracteres, y lo devuelve limpio.
         private static string ValidarNombre(string nombre)
         {
             if (string.IsNullOrWhiteSpace(nombre))
                 throw new ArgumentException("El nombre del área es obligatorio.");
 
-            return nombre.Trim();
+            string limpio = nombre.Trim();
+
+            if (limpio.Length > 100)
+                throw new ArgumentException("El nombre no puede superar los 100 caracteres.");
+
+            return limpio;
         }
     }
 }
