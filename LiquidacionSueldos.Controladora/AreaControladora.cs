@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace LiquidacionSueldos.Controladora
 {
-    internal class AreaControladora
+    public class AreaControladora
     {
     }
 }
