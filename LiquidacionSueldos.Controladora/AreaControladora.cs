@@ -8,5 +8,6 @@ namespace LiquidacionSueldos.Controladora
 {
     internal class AreaControladora
     {
+        
     }
 }
