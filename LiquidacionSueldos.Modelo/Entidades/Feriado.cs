@@ -10,6 +10,6 @@ namespace LiquidacionSueldos.Modelo.Entidades
     {
         public int Id { get; set; }
         public DateTime Fecha { get; set; }
-        public string Descripcion { get; set; }
+        public string Descripcion { get; set; } = string.Empty;
     }
 }

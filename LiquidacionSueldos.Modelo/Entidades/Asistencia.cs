@@ -15,6 +15,6 @@ namespace LiquidacionSueldos.Modelo.Entidades
 
         // Clave foránea y navegación
         public int EmpleadoId { get; set; }
-        public Empleado Empleado { get; set; }
+        public Empleado Empleado { get; set; } = null!;
     }
 }

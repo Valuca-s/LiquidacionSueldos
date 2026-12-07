@@ -67,6 +67,7 @@ namespace LiquidacionSueldos.Modelo.Datos
             modelBuilder.Entity<Concepto>(e =>
             {
                 e.Property(c => c.Nombre).HasMaxLength(100).IsRequired();
+                e.Property(c => c.Descripcion).HasMaxLength(250);
             });
 
             // Un concepto no se asigna dos veces al mismo empleado.
