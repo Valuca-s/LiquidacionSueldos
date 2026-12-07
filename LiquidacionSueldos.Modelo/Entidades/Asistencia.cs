@@ -6,7 +6,10 @@ using System.Threading.Tasks;
 
 namespace LiquidacionSueldos.Modelo.Entidades
 {
-    internal class Asistencia
+    public class Asistencia
     {
+       
+
+
     }
 }
