@@ -6,7 +6,11 @@ using System.Threading.Tasks;
 
 namespace LiquidacionSueldos.Controladora
 {
-    internal class ConceptoControladora
+    public class ConceptoControladora
     {
+
+
+
+
     }
 }
