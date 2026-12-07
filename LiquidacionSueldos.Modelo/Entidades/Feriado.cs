@@ -6,7 +6,10 @@ using System.Threading.Tasks;
 
 namespace LiquidacionSueldos.Modelo.Entidades
 {
-    internal class Feriado
+    public class Feriado
     {
+        public int Id { get; set; }
+        public DateTime Fecha { get; set; }
+        public string Descripcion { get; set; }
     }
 }

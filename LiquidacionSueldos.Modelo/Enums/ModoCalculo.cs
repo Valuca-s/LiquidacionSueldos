@@ -8,5 +8,7 @@ namespace LiquidacionSueldos.Modelo.Enums
 {
     public enum ModoCalculo
     {
+        MontoFijo = 1,
+        Porcentaje = 2
     }
 }
