@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\LiquidacionSueldos.Modelo\LiquidacionSueldos.Modelo.csproj" />
+  </ItemGroup>
+
 </Project>
