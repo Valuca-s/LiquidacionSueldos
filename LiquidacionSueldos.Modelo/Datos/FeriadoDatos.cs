@@ -63,5 +63,12 @@ namespace LiquidacionSueldos.Modelo.Datos
             db.Feriados.Remove(feriado);
             db.SaveChanges();
         }
+
+        // Busca un feriado por Id. Devuelve null si no existe.
+        public Feriado? ObtenerPorId(int id)
+        {
+            using var db = new LiquidacionDbContext();
+            return db.Feriados.Find(id);
+        }
     }
 }
